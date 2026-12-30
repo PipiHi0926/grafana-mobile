@@ -1,6 +1,6 @@
 // Board widgets. Each one renders the same on a board, in the editor and in the live preview.
-import { html, useMemo, useState } from '../vendor/preact-htm.js';
-import { S, ago, countBy, filterAlarms, fmt, go, href, qs, runAction, stamp, useQuery, useStore, useVisible } from './core.js';
+import { html, useEffect, useMemo, useState } from '../vendor/preact-htm.js';
+import { S, ago, api, countBy, filterAlarms, fmt, go, href, hm, qs, runAction, stamp, useQuery, useStore, useVisible } from './core.js';
 import { Icon, Problem, Sev } from './ui.js';
 import { Chart, H, Spark, state } from './chart.js';
 
@@ -8,6 +8,7 @@ const e = encodeURIComponent;
 export const alarmsPath = (fab) => `fabs/${e(fab)}/alarms`;
 
 export const TYPES = {
+  ai_summary: ['scan-text', 'AI summary', 'What needs attention in this fab, in words'],
   trend: ['chart-line', 'Trend chart', 'One KPI with its limits, or your own queries'],
   stat: ['hash', 'Single value', 'Latest value with a small trend'],
   kpi_list: ['list', 'KPI list', 'Many KPIs as compact rows with sparklines'],
@@ -146,7 +147,41 @@ function Buttons({ w, ctx }) {
     })}</div>`;
 }
 
+function AiSummary({ w, ctx }) {
+  const path = ctx.board && `boards/${e(ctx.board)}/ai/${e(w.id)}` + qs({ fab: ctx.fab });
+  const { data, prev, error } = useQuery(path, !!path && ctx.visible);
+  const [late, setLate] = useState(null);
+  const d = (late?.path === path && late.base === data && late.d) || data || (prev?.items ? prev : null);
+  // A slow model finishes after the first answer; ask again until the text is there.
+  useEffect(() => {
+    if (!path || d?.state !== 'pending') return undefined;
+    const t = setTimeout(() => api(path).then((x) => setLate({ path, base: data, d: x }), () => {}), 3000);
+    return () => clearTimeout(t);
+  }, [path, d]);
+  const title = w.title || 'Needs attention';
+  if (!path) return html`<${Head} title=${title} /><p class="none">The summary appears here after you save the board.</p>`;
+  if (error && !d) return html`<${Head} title=${title} /><${Problem} msg=${error} />`;
+  if (!d) return html`<${Head} title=${title} /><div style=${{ minHeight: 120 }}></div>`;
+  if (d.state === 'quiet') return html`<${Head} title=${title} /><p class="none"><${Icon} n="check" s=${16} /> No alarms${w.group ? ` in ${w.group}` : ''}</p>`;
+  const ready = d.state === 'ready';
+  const note = {
+    ready: `Written by AI at ${hm(d.at)}. Values are live.${d.changed ? ` ${d.changed} alarm${d.changed > 1 ? 's' : ''} changed since.` : ''}`,
+    pending: 'AI is reading the alarms. Until then, ranked by severity.',
+    error: 'AI did not answer. Ranked by severity instead.',
+    rules: 'Ranked by severity. AI is not set up.',
+  }[d.state];
+  return html`<${Head} title=${title} />
+    ${ready && html`<div class="aitext">${d.headline && html`<p class="aihead">${d.headline}</p>`}${d.summary && html`<p>${d.summary}</p>`}</div>`}
+    <ul class="rows in">${d.items.map((i) => html`<li key=${i.kpi}><a class="row airow ${i.cleared ? 'cleared' : ''}" href=${href.kpi(ctx.fab, i.kpi, i.tools > 1 ? {} : i.entity)}>
+      <${Sev} t=${i.cleared ? '' : i.type} s=${13} />
+      <span class="grow"><b>${i.title}</b><small>${i.cleared ? 'Cleared since' : [Object.values(i.entity).join(' / '), i.tools > 1 && `${i.tools} tools`].filter(Boolean).join(', ')}</small></span>
+      <span class="val">${fmt(i.latest, i.decimals)}<small>${i.unit}</small></span>
+      <span class="aiwhy">${i.why}${i.check && html`<span class="ck">${i.check}</span>`}</span></a></li>`)}</ul>
+    <p class="note ainote">${note}</p>`;
+}
+
 const BODY = {
+  ai_summary: AiSummary,
   trend: Trend, stat: Stat, ranking: Ranking, alarm_count: AlarmCount, alarm_list: AlarmList, kpi_list: KpiList, buttons: Buttons,
   heading: ({ w }) => html`<h2 class="sect">${w.title}</h2>`,
   text: ({ w }) => html`${w.title && html`<${Head} title=${w.title} />`}<p class="txt">${w.text}</p>`,

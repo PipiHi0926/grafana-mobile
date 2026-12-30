@@ -35,6 +35,7 @@ def demo_docs() -> list[tuple[str, str, object]]:
     tool_rank = 'topk(8, count by (TOOL) (ALERTS{alertstate="firing",FAB="$fab"}))'
     boards = [
         Board(id="shift", name="Shift overview", order=0, widgets=[
+            W("ai_summary", "a0", title="Needs attention", limit=4),
             W("alarm_count", "a1", title="Out of spec", severity="OOS", width="half"),
             W("alarm_count", "a2", title="Out of control", severity="OOC", width="half"),
             W("alarm_list", "a3", title="Newest alarms", limit=5),
@@ -86,6 +87,7 @@ def demo_docs() -> list[tuple[str, str, object]]:
 
 def blank_docs() -> list[tuple[str, str, object]]:
     board = Board(id="shift", name="Shift overview", widgets=[
+        W("ai_summary", "a0", title="Needs attention", limit=4),
         W("alarm_count", "a1", title="Out of spec", severity="OOS", width="half"),
         W("alarm_count", "a2", title="Out of control", severity="OOC", width="half"),
         W("alarm_list", "a3", title="Newest alarms", limit=8),

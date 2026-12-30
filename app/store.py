@@ -7,7 +7,7 @@ import threading
 import time
 from pathlib import Path
 
-from .models import KINDS, Board, Fab, Kpi, Settings, Source, SpecTable
+from .models import KINDS, AiSettings, Board, Fab, Kpi, Settings, Source, SpecTable
 
 KEEP_REVISIONS = 30
 
@@ -32,6 +32,7 @@ class Store:
         )
         self.settings = Settings()
         self.spec = SpecTable()
+        self.ai = AiSettings()
         self.sources: dict[str, Source] = {}
         self.fabs: dict[str, Fab] = {}
         self.kpis: dict[str, Kpi] = {}
@@ -49,6 +50,7 @@ class Store:
         order = lambda d: dict(sorted(d.items(), key=lambda i: (i[1].order, i[0])))
         self.settings = by["settings"].get("main", Settings())
         self.spec = by["spec"].get("main", SpecTable())
+        self.ai = by["ai"].get("main", AiSettings())
         self.sources, self.kpis = by["source"], dict(sorted(by["kpi"].items()))
         self.fabs, self.boards = order(by["fab"]), order(by["board"])
 

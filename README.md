@@ -24,7 +24,7 @@ FABLINE_ADMIN_PASSWORD=改成你的密碼 FABLINE_DEMO=1 python -m app     # htt
 | 啟動 | `python -m app` |
 | Port | 環境變數 `PORT`，預設 8080 |
 | 健康檢查 | `GET /healthz` |
-| 密碼變數 | `FABLINE_ADMIN_PASSWORD`，選用 `FABLINE_VIEWER_PASSWORD`、`PROM_*`、`SPEC_*` |
+| 密碼變數 | `FABLINE_ADMIN_PASSWORD`，選用 `FABLINE_VIEWER_PASSWORD`、`PROM_*`、`SPEC_*`、`LLM_*` |
 | 資料目錄 | 環境變數 `FABLINE_DATA`，預設 `./data` |
 
 兩件事一定要設對：
@@ -71,6 +71,20 @@ FABLINE_ADMIN_PASSWORD=改成你的密碼 FABLINE_DEMO=1 python -m app     # htt
 
 看 7d、30d 時每個點相隔很久，短暫超限可能落在兩點之間。要保證看得到，樣板可改為 `max_over_time($metric{...}[$__interval])`。
 
+## AI 摘要
+
+看板上的 **AI summary** 區塊會用文字說明該廠目前最需要注意什麼，每一項都能點進趨勢圖。
+在 Setup > AI summary 填 LiteLLM 的網址、token，按 Load list 選模型，再用 Write a summary now 試寫。任何 OpenAI 相容端點都可以。
+
+- **數字由程式計算**：告警數、最新值、限值、近一小時走向等由程式從 Prometheus 算好，模型只負責排序和說明。
+- **防止亂寫**：每一項都必須對應真實告警；引用了資料裡沒有的數字，該句會被刪除。但文字判斷仍可能出錯，不能取代工程判斷。
+- **費用可控**：同一廠、同一區塊共用一份摘要。告警有變動才重寫，最短間隔預設 10 分鐘；沒變動則每小時一次；沒有告警就不呼叫。只有有人打開看板時才會產生。
+- **不會空白**：沒設定 AI 或模型沒回應時，改用嚴重度排序。
+- **送出的內容**：廠別、KPI 名稱、機台、數值與限值。試寫後可展開 What was sent to the model 查看全文。
+- **補充知識**：把關鍵 KPI、機台命名、檢查順序寫在 What the model should know，摘要會更貼近現場。
+
+token 可寫成 `env:LLM_TOKEN`，從伺服器環境變數讀取。
+
 ## 開發環境摸不到資料時
 
 在外面用 demo 資料設計，Setup > Export and import 下載 JSON，帶進公司後匯入，只勾 Boards、KPI catalog。
@@ -88,7 +102,7 @@ FABLINE_ADMIN_PASSWORD=改成你的密碼 FABLINE_DEMO=1 python -m app     # htt
 
 - 觀看預設不用登入。`FABLINE_VIEWER_PASSWORD` 可讓觀看也要密碼；要用公司 SSO 請放在反向代理後面。
 - 只有編輯者能執行自訂 PromQL 或改設定。
-- token 可寫成 `env:PROM_xxx` 或 `env:SPEC_xxx`，從伺服器環境變數讀取，不存進資料庫。
+- token 可寫成 `env:PROM_xxx`、`env:SPEC_xxx` 或 `env:LLM_xxx`，從伺服器環境變數讀取，不存進資料庫。
 - 對外請走 HTTPS。備份 `/data` 即可；看板保留最近 30 個版本。
 
 ## 已知限制

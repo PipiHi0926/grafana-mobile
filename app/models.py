@@ -105,6 +105,28 @@ class SpecTable(Doc):
         return v
 
 
+class AiSettings(Doc):
+    """Any OpenAI-compatible endpoint, e.g. an internal LiteLLM proxy."""
+
+    enabled: bool = False
+    url: str = ""
+    secret: str = ""
+    headers: dict[str, str] = Field(default_factory=dict)
+    verify_tls: bool = True
+    model: str = ""
+    language: Literal["English", "Traditional Chinese"] = "English"
+    instructions: str = Field("", max_length=8000)
+    refresh_minutes: int = Field(10, ge=1, le=1440)
+    timeout_seconds: int = Field(90, ge=5, le=600)
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        if v and not re.match(r"^https?://\S+$", v):
+            raise ValueError("Must start with http:// or https://")
+        return v.rstrip("/")
+
+
 class Fab(WithId):
     name: str = ""
     source: str
@@ -169,7 +191,7 @@ class Button(Doc):
 class Widget(Doc):
     id: str
     type: Literal[
-        "alarm_count", "alarm_list", "stat", "trend", "kpi_list", "ranking", "buttons", "heading", "text"
+        "ai_summary", "alarm_count", "alarm_list", "stat", "trend", "kpi_list", "ranking", "buttons", "heading", "text"
     ]
     title: str = ""
     width: Literal["half", "full"] = "full"
@@ -217,6 +239,7 @@ class Board(WithId):
 KINDS: dict[str, type[BaseModel]] = {
     "settings": Settings,
     "spec": SpecTable,
+    "ai": AiSettings,
     "source": Source,
     "fab": Fab,
     "kpi": Kpi,

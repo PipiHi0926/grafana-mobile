@@ -285,3 +285,87 @@ def test_many_viewers_cost_one_query(editor, monkeypatch):
     for _ in range(100):
         assert editor.get("/api/fabs/R1/alarms").status_code == 200
     assert len(calls) == 1
+
+
+# ---- AI summary ------------------------------------------------------------------------------
+
+AI = {"enabled": True, "url": "http://litellm:4000", "secret": "sk-test", "model": "m"}
+
+
+def llm(monkeypatch, answer, calls=None):
+    from app import ai
+    real = httpx.AsyncClient
+
+    def h(req):
+        body = json.loads(req.content or b"{}")
+        if calls is not None:
+            calls.append((req, body))
+        r = answer(body)
+        return r if isinstance(r, httpx.Response) else httpx.Response(200, json={"choices": [{"message": {"content": r}}]})
+    monkeypatch.setattr(ai.httpx, "AsyncClient", lambda **k: real(**{**k, "transport": httpx.MockTransport(h)}))
+
+
+def busy_fab(c):
+    return max(("F12", "F14", "F15", "F18"), key=lambda f: len(c.get(f"/api/fabs/{f}/alarms").json()["alarms"]))
+
+
+def summary(c, fab):
+    r = c.get("/api/boards/shift/ai/a0", params={"fab": fab})
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_ai_summary_is_checked_and_shared(editor, monkeypatch):
+    calls = []
+
+    def answer(body):
+        facts = json.loads(body["messages"][1]["content"])
+        n = facts["overview"]["alarms_now"]
+        return "<think>{hm}</think>```json\n" + json.dumps({
+            "headline": f"{n} alarms need a look.", "summary": "All calm. Yield fell by 87.31 percent.",
+            "items": [{"id": "K1", "why": "It costs 99123 wafers.", "check": "Look at the tool."},
+                      {"id": "K999", "why": "made up", "check": ""}, "junk"]}) + "\n```"
+    llm(monkeypatch, answer, calls)
+    assert editor.put("/api/config/ai/main", json=AI).status_code == 200
+    fab = busy_fab(editor)
+    d = summary(editor, fab)
+    assert d["state"] == "ready" and d["headline"] == f"{d['alarms']} alarms need a look."
+    assert d["summary"] == "All calm."  # the invented figure is gone
+    assert len(d["items"]) == 1 and "99123" not in d["items"][0]["why"] and d["items"][0]["why"].startswith("OO")
+    assert d["items"][0]["latest"] is not None
+    for _ in range(20):
+        summary(editor, fab)
+    assert len(calls) == 1
+    req, body = calls[0]
+    assert str(req.url) == "http://litellm:4000/v1/chat/completions" and req.headers["authorization"] == "Bearer sk-test"
+    assert '"_' not in body["messages"][1]["content"]
+
+
+def test_ai_falls_back(editor, monkeypatch):
+    fab = busy_fab(editor)
+    assert summary(editor, fab)["state"] == "rules"
+    calls = []
+    llm(monkeypatch, lambda b: httpx.Response(500, text="boom"), calls)
+    editor.put("/api/config/ai/main", json=AI)
+    d = summary(editor, fab)
+    assert d["state"] == "error" and d["items"][0]["why"]
+    summary(editor, fab)
+    assert len(calls) == 1  # no hammering while it is down
+
+
+def test_ai_model_without_json_mode(editor, monkeypatch):
+    llm(monkeypatch, lambda b: httpx.Response(400, json={"error": {"message": "response_format unsupported"}})
+        if "response_format" in b else '{"headline":"ok","items":[]}')
+    r = editor.post("/api/test-ai", json={"settings": AI, "fab": busy_fab(editor)})
+    assert r.json()["headline"] == "ok"
+
+
+def test_ai_token_is_protected(editor, client):
+    editor.put("/api/config/ai/main", json=AI)
+    assert editor.get("/api/config").json()["ai"]["secret"] == "********"
+    assert "sk-test" not in editor.get("/api/export").text
+    r = editor.post("/api/ai-models", json=AI | {"secret": "********", "url": "http://evil"})
+    assert r.status_code == 400
+    client.post("/api/logout")
+    for p in ("/api/test-ai", "/api/ai-models"):
+        assert client.post(p, json={}).status_code == 403

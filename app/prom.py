@@ -26,8 +26,8 @@ class PromError(Exception):
 def resolve_secret(s: str) -> str:
     if s.startswith("env:"):
         name = s[4:]
-        if not name.startswith(("PROM_", "SPEC_")):
-            raise PromError("Secrets can only be read from variables named PROM_* or SPEC_*")
+        if not name.startswith(("PROM_", "SPEC_", "LLM_")):
+            raise PromError("Secrets can only be read from variables named PROM_*, SPEC_* or LLM_*")
         if name not in os.environ:
             raise PromError(f"{name} is not set on the server")
         return os.environ[name]

@@ -10,7 +10,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const blank = (type) => ({
   id: uid(), type, title: '', width: ['stat', 'alarm_count'].includes(type) ? 'half' : 'full', height: 'm',
   action: { type: 'auto', value: '' }, kpi: '', queries: [], unit: '', decimals: null, range: '', ucl: '', lcl: '', usl: '', lsl: '',
-  severity: 'all', group: '', kpis: [], list_mode: 'picked', match: '', limit: type === 'ranking' ? 8 : 5, label: '', text: '', buttons: [], columns: 2,
+  severity: 'all', group: '', kpis: [], list_mode: 'picked', match: '', limit: type === 'ranking' ? 8 : type === 'ai_summary' ? 4 : 5, label: '', text: '', buttons: [], columns: 2,
 });
 
 export async function loadConfig() {
@@ -91,6 +91,7 @@ function WidgetSheet({ start, fab, range, isNew, onSave, onClose, onDelete }) {
     ${t === 'ranking' && html`<${QueryList} w=${w} patch=${patch} fab=${fab} one />
       <${Field} label="Name rows by label" hint="Leave empty to use the labels that differ"><${Text} value=${w.label} placeholder="TOOL" onInput=${(label) => patch({ label })} /></${Field}>`}
     ${t !== 'text' && html`<${Field} label=${t === 'heading' ? 'Heading' : 'Title'} hint=${data && src === 'kpi' ? 'Empty uses the KPI name' : ''}><${Text} value=${w.title} onInput=${(title) => patch({ title })} /></${Field}>`}
+    ${t === 'ai_summary' && html`<${Field} label="What to focus on" hint="Optional, for this block only. For example: put CMP first and mention repeat offenders."><textarea rows="3" maxlength="1000" value=${w.text} onInput=${(x) => patch({ text: x.target.value })}></textarea></${Field}>`}
     ${t === 'text' && html`<${Field} label="Note"><textarea rows="4" value=${w.text} onInput=${(x) => patch({ text: x.target.value })}></textarea></${Field}>`}
 
     ${t === 'kpi_list' && html`<div class="field"><span class="fl">Which KPIs</span><${Seg} label="Which KPIs" options=${[['picked', 'I choose'], ['group', 'A group'], ['alarming', 'In alarm']]} value=${w.list_mode} onChange=${(list_mode) => patch({ list_mode })} /></div>
@@ -98,8 +99,8 @@ function WidgetSheet({ start, fab, range, isNew, onSave, onClose, onDelete }) {
     ${(['alarm_count', 'alarm_list'].includes(t) || (t === 'kpi_list' && w.list_mode === 'alarming')) && html`
       <div class="field"><span class="fl">Severity</span><${Seg} label="Severity" options=${[['all', 'All'], ['OOS', 'OOS'], ['OOC', 'OOC']]} value=${w.severity} onChange=${(severity) => patch({ severity })} /></div>
       <${Field} label="Contains text" hint="Matches the KPI name and every alert label, e.g. a tool id"><${Text} value=${w.match} onInput=${(match) => patch({ match })} /></${Field}>`}
-    ${(['alarm_count', 'alarm_list'].includes(t) || (t === 'kpi_list' && w.list_mode !== 'picked')) && html`<${Field} label="KPI group"><${Select} value=${w.group} options=${groups} onChange=${(group) => patch({ group })} /></${Field}>`}
-    ${(['alarm_list', 'ranking'].includes(t) || (t === 'kpi_list' && w.list_mode !== 'picked')) && html`<${Field} label="Rows at most"><input type="number" min="1" max="50" value=${w.limit} onInput=${(x) => patch({ limit: Math.min(50, Math.max(1, +x.target.value || 1)) })} /></${Field}>`}
+    ${(['ai_summary', 'alarm_count', 'alarm_list'].includes(t) || (t === 'kpi_list' && w.list_mode !== 'picked')) && html`<${Field} label="KPI group"><${Select} value=${w.group} options=${groups} onChange=${(group) => patch({ group })} /></${Field}>`}
+    ${(['ai_summary', 'alarm_list', 'ranking'].includes(t) || (t === 'kpi_list' && w.list_mode !== 'picked')) && html`<${Field} label="Rows at most"><input type="number" min="1" max="50" value=${w.limit} onInput=${(x) => patch({ limit: Math.min(50, Math.max(1, +x.target.value || 1)) })} /></${Field}>`}
 
     ${t === 'buttons' && html`<div class="field"><span class="fl">Buttons per row</span><${Seg} label="Buttons per row" options=${[[1, '1'], [2, '2'], [3, '3'], [4, '4']]} value=${w.columns} onChange=${(columns) => patch({ columns })} /></div>
       ${w.buttons.map((b, i) => { const upd = (p) => patch({ buttons: w.buttons.map((x, k) => (k === i ? { ...x, ...p } : x)) }); return html`<fieldset><legend>Button ${i + 1}</legend>

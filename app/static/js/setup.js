@@ -1,7 +1,7 @@
 // Setup: everything an editor configures outside of a board.
 import { html, useEffect, useMemo, useState } from '../vendor/preact-htm.js';
 import { S, api, go, href, invalidate, parse, reloadBoot, set, startRefresh, toast, uid, useStore } from './core.js';
-import { Danger, Empty, Field, Icon, IconBtn, PromInput, Seg, Select, Sheet, Text, Toggle } from './ui.js';
+import { Danger, Empty, Field, Icon, IconBtn, PromInput, Seg, Select, Sev, Sheet, Text, Toggle } from './ui.js';
 import { boardsFor } from './screens.js';
 import { loadConfig } from './editor.js';
 
@@ -303,8 +303,46 @@ function Specs() {
   </div></${Page}>`;
 }
 
+// ---- AI ----
+function Ai() {
+  const { config, boot } = useStore();
+  const [d, setD] = useState(() => clone(config.ai));
+  const [list, setList] = useState(null);
+  const [res, setRes] = useState(null);
+  const [fab, setFab] = useState(S.fab || boot.fabs[0]?.id || '');
+  const patch = (p) => { setRes(null); setD((o) => ({ ...o, ...p })); };
+  const dirty = JSON.stringify(d) !== JSON.stringify(config.ai);
+  const find = async () => { setList({ busy: true }); try { const r = await api('ai-models', { method: 'POST', body: strip(d) }); setList(r); if (!d.model && r.models[0]) patch({ model: r.models[0] }); } catch (x) { setList({ bad: x.message }); } };
+  const test = async () => { setRes({ busy: true }); try { setRes(await api('test-ai', { method: 'POST', body: { settings: strip(d), fab } })); } catch (x) { setRes({ bad: x.message }); } };
+  const run = async () => { try { await save('ai', 'main', d); setD(clone(S.config.ai)); toast('Saved'); } catch (x) { setRes({ bad: x.message }); } };
+  return html`<${Page} title="AI summary" right=${html`<button type="button" class="btn primary" disabled=${!dirty} onClick=${run}>Save</button>`}><div class="form">
+    <p class="note">Fills the “AI summary” block on boards. Fabline measures alarms and trends itself; the model only ranks and explains them. Everyone shares one summary per fab.</p>
+    <${Toggle} label="Use AI" value=${d.enabled} onChange=${(enabled) => patch({ enabled })} />
+    <${Field} label="Address" hint="LiteLLM or any OpenAI-compatible endpoint"><${Text} value=${d.url} inputmode="url" placeholder="http://litellm:4000" onInput=${(url) => { patch({ url }); setList(null); }} /></${Field}>
+    <${Field} label="Token" hint="Or env:LLM_TOKEN to read it from the server environment"><input type="password" autocomplete="new-password" value=${d.secret} onFocus=${(x) => x.target.select()} onInput=${(x) => patch({ secret: x.target.value })} /></${Field}>
+    <div class="field"><span class="fl">Model <button type="button" class="link" disabled=${!d.url || list?.busy} onClick=${find}>${list?.busy ? 'Loading…' : 'Load list'}</button></span>
+      ${list?.models?.length ? html`<${Select} value=${d.model} options=${[...(list.models.includes(d.model) ? [] : [[d.model, d.model || 'Choose…']]), ...list.models.map((m) => [m, m])]} onChange=${(model) => patch({ model })} />`
+        : html`<${Text} value=${d.model} aria-label="Model" onInput=${(model) => patch({ model })} />`}
+      ${list?.bad && html`<span class="fe">${list.bad}</span>`}</div>
+    <div class="field"><span class="fl">Language</span><${Seg} label="Language" options=${[['English', 'English'], ['Traditional Chinese', '繁體中文']]} value=${d.language} onChange=${(language) => patch({ language })} /></div>
+    <${Field} label="What the model should know" hint="Which KPIs are critical, how tools are named, what to check first"><textarea rows="5" maxlength="8000" value=${d.instructions} placeholder="Tools starting with ETX are etch. Overlay OOS always comes first because it cannot be reworked." onInput=${(x) => patch({ instructions: x.target.value })}></textarea></${Field}>
+    <${Field} label="Write again at most every, minutes" hint="Only when alarms changed. Unchanged alarms are rewritten once an hour."><input type="number" min="1" max="1440" value=${d.refresh_minutes} onInput=${(x) => patch({ refresh_minutes: +x.target.value || 10 })} /></${Field}>
+    <details><summary>More options</summary>
+      <${Toggle} label="Check TLS certificate" value=${d.verify_tls} onChange=${(verify_tls) => patch({ verify_tls })} />
+      <${Field} label="Time out after, seconds"><input type="number" min="5" max="600" value=${d.timeout_seconds} onInput=${(x) => patch({ timeout_seconds: +x.target.value || 90 })} /></${Field}>
+      <div class="field"><span class="fl">Extra headers</span><${Pairs} value=${d.headers} k="X-Project" v="value" onChange=${(headers) => patch({ headers })} /></div></details>
+    ${boot.fabs.length > 0 && html`<h2 class="sect">Try it</h2><${Field} label="Fab"><${Select} value=${fab} options=${boot.fabs.map((f) => [f.id, f.id])} onChange=${setFab} /></${Field}>
+      <button type="button" class="btn wide" disabled=${res?.busy || !d.url || !d.model} onClick=${test}>${res?.busy ? 'Waiting for the model…' : 'Write a summary now'}</button>`}
+    ${res?.bad && html`<p class="fe">${res.bad}</p>`}
+    ${res?.sent && html`<p class="okmsg"><${Icon} n="check" s=${16} /> Answered in ${res.seconds} s</p>
+      <div class="aitext"><p class="aihead">${res.headline}</p><p>${res.summary}</p></div>
+      <ul class="plain">${res.items.map((i) => html`<li><${Sev} t=${i.type} /> <b>${i.title}</b>: ${i.why} ${i.check}</li>`)}</ul>
+      <details><summary>What was sent to the model</summary><pre>${JSON.stringify(res.sent, null, 1)}</pre></details>`}
+  </div></${Page}>`;
+}
+
 // ---- Transfer ----
-const PARTS = [['boards', 'Boards'], ['kpis', 'KPI catalog'], ['settings', 'Alarm and trend rules'], ['spec', 'Spec limits'], ['fabs', 'Fabs'], ['sources', 'Data sources']];
+const PARTS = [['boards', 'Boards'], ['kpis', 'KPI catalog'], ['settings', 'Alarm and trend rules'], ['spec', 'Spec limits'], ['ai', 'AI summary'], ['fabs', 'Fabs'], ['sources', 'Data sources']];
 function Transfer() {
   const [doc, setDoc] = useState(null);
   const [parts, setParts] = useState(PARTS.map((p) => p[0]));
@@ -350,12 +388,14 @@ export function Setup({ page }) {
   if (page in FORMS) return html`<${List} key=${page} kind=${page} />`;
   if (page === 'rules') return html`<${Rules} />`;
   if (page === 'specs') return html`<${Specs} />`;
+  if (page === 'ai') return html`<${Ai} />`;
   if (page === 'transfer') return html`<${Transfer} />`;
   const items = [
     ['boards', 'layout-dashboard', 'Boards', `${config.boards.length} boards. What people see under each fab`],
     ['kpis', 'chart-line', 'KPI catalog', `${config.kpis.length} KPIs. Names, units, groups, special queries`],
     ['rules', 'sliders-horizontal', 'Alarm and trend rules', 'How ALERTS and metrics are read'],
     ['specs', 'table', 'Spec limits', { off: 'From Prometheus or typed in', http: 'From a web API', oracle: 'From Oracle' }[config.spec.type]],
+    ['ai', 'scan-text', 'AI summary', config.ai.enabled ? config.ai.model : 'Off'],
     ['fabs', 'factory', 'Fabs', config.fabs.map((f) => f.id).join(', ') || 'None yet'],
     ['sources', 'database', 'Data sources', `${config.sources.length} Prometheus servers`],
     ['transfer', 'download', 'Export and import', 'Move the configuration to another server'],

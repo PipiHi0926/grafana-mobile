@@ -16,8 +16,8 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from . import importers, seed, service
-from .models import KINDS, Source, SpecTable, Widget
+from . import ai, importers, seed, service
+from .models import KINDS, AiSettings, Source, SpecTable, Widget
 from .prom import Prom, PromError
 from .promql import TemplateError, render, seconds
 from .specs import Specs, index as index_specs
@@ -34,7 +34,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
     store = Store(data / "fabline.db")
     if store.empty:
         store.put_many(seed.demo_docs() if demo else seed.blank_docs())
-    prom, specs = Prom(), Specs()
+    prom, specs, summaries = Prom(), Specs(), ai.Summaries()
 
     def persistent(name: str, make) -> str:
         p = data / name
@@ -61,6 +61,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     app = FastAPI(title="Fabline", lifespan=life, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(GZipMiddleware, minimum_size=1000)
+    app.state.summaries = summaries
     app.state.specs, app.state.store, app.state.prom, app.state.admin_password = specs, store, prom, admin_pw
 
     # ---- sessions --------------------------------------------------------------------------
@@ -120,7 +121,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             return JSONResponse({"detail": str(e)}, status)
         return h
 
-    for exc, status in ((PromError, 502), (TemplateError, 400), (service.NotFound, 404), (Conflict, 409)):
+    for exc, status in ((PromError, 502), (TemplateError, 400), (ai.AiError, 502), (service.NotFound, 404), (Conflict, 409)):
         app.add_exception_handler(exc, fail(status))
 
     def explain(errors) -> str:
@@ -215,6 +216,15 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             raise HTTPException(404, "This widget no longer exists")
         return await service.widget_data(prom, ctx(fab), w, range)
 
+    @app.get("/api/boards/{board}/ai/{wid}", dependencies=[Depends(viewer)])
+    async def get_summary(board: str, wid: str, fab: str):
+        """Only saved widgets are summarised, so viewers cannot send prompts of their own."""
+        b = store.boards.get(board)
+        w = next((w for w in b.widgets if w.id == wid and w.type == "ai_summary"), None) if b else None
+        if not w:
+            raise HTTPException(404, "This widget no longer exists")
+        return await summaries.get(prom, ctx(fab), store.ai, w)
+
     # ---- editing -----------------------------------------------------------------------------
 
     class Preview(BaseModel):
@@ -272,12 +282,39 @@ def create_app(data_dir: str | None = None) -> FastAPI:
                 "matched": len(store.kpis) - len(missing), "fabs": sorted(fabs)[:40],
                 "sample": [{str(k): None if v is None else str(v) for k, v in r.items()} for r in rows[:3]]}
 
+    def open_ai(b: AiSettings) -> AiSettings:
+        if b.secret == KEPT:
+            if b.url != store.ai.url:
+                raise HTTPException(400, "The address changed. Enter the token again.")
+            b = b.model_copy(update={"secret": store.ai.secret})
+        return b
+
+    @app.post("/api/ai-models", dependencies=[Depends(editor)])
+    async def ai_models(b: AiSettings):
+        return {"models": await ai.models(open_ai(b))}
+
+    class TryAi(BaseModel):
+        settings: AiSettings
+        fab: str
+
+    @app.post("/api/test-ai", dependencies=[Depends(editor)])
+    async def test_ai(b: TryAi):
+        s = open_ai(b.settings)
+        if not s.model:
+            raise HTTPException(400, "Choose a model")
+        data, t0 = await ai.collect(prom, ctx(b.fab)), time.perf_counter()
+        if not data["ids"]:
+            raise HTTPException(400, f"{b.fab} has no alarms right now, so there is nothing to summarise. Try another fab.")
+        r = await ai.write(s, data, "", 4)
+        return {"seconds": round(time.perf_counter() - t0, 1), "headline": r["headline"], "summary": r["summary"],
+                "items": [ai.show(*i) for i in r["items"]], "sent": ai.outgoing(data)}
+
     @app.get("/api/spec-status", dependencies=[Depends(editor)])
     async def spec_status():
         return {"rows": specs.count, "loaded": specs.loaded, "error": specs.error}
 
     def hide(kind: str, d: dict) -> dict:
-        return d | {"secret": KEPT} if kind in ("source", "spec") and d.get("secret") and not d["secret"].startswith("env:") else d
+        return d | {"secret": KEPT} if kind in ("source", "spec", "ai") and d.get("secret") and not d["secret"].startswith("env:") else d
 
     @app.post("/api/test-source", dependencies=[Depends(editor)])
     async def test_source(b: Source):
@@ -303,12 +340,13 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         return {
             "settings": store.settings.model_dump() | rev("settings", "main"),
             "spec": hide("spec", store.spec.model_dump()) | rev("spec", "main"),
+            "ai": hide("ai", store.ai.model_dump()) | rev("ai", "main"),
             **{f"{kind}s": [hide(kind, m.model_dump()) | rev(kind, i) for i, m in coll.items()]
                for kind, coll in (("source", store.sources), ("fab", store.fabs), ("kpi", store.kpis),
                                   ("board", store.boards))},
         }
 
-    Kind = Literal["settings", "spec", "source", "fab", "kpi", "board"]
+    Kind = Literal["settings", "spec", "ai", "source", "fab", "kpi", "board"]
 
     @app.put("/api/config/{kind}/{id:path}", dependencies=[Depends(editor)])
     async def put_config(kind: Kind, id: str, req: Request):
@@ -322,7 +360,11 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             m = open_source(m)
         if kind == "spec":
             m = open_spec(m)
-        if id != ("main" if kind in ("settings", "spec") else m.id):
+        if kind == "ai":
+            m = open_ai(m)
+            if m.enabled and not (m.url and m.model):
+                raise HTTPException(400, "Enter the address and choose a model first")
+        if id != ("main" if kind in ("settings", "spec", "ai") else m.id):
             raise HTTPException(400, "The id cannot be changed")
         if kind == "fab" and m.source not in store.sources:
             raise HTTPException(400, "Choose a data source for this fab")
@@ -330,7 +372,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.delete("/api/config/{kind}/{id:path}", dependencies=[Depends(editor)])
     async def delete_config(kind: Kind, id: str):
-        if kind in ("settings", "spec"):
+        if kind in ("settings", "spec", "ai"):
             raise HTTPException(400, "Settings cannot be deleted")
         if kind == "source" and (used := [f.id for f in store.fabs.values() if f.source == id]):
             raise HTTPException(409, f"Still used by {', '.join(used)}")
@@ -345,7 +387,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     @app.get("/api/export", dependencies=[Depends(editor)])
     async def export():
-        def clean(s: Source | SpecTable) -> dict:
+        def clean(s: Source | SpecTable | AiSettings) -> dict:
             d = s.model_dump()
             # Tokens may also sit in custom headers, so header values stay out of the file too.
             return d | {"secret": s.secret if s.secret.startswith("env:") else "", "headers": {}}
@@ -353,6 +395,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             "fabline": 1,
             "settings": store.settings.model_dump(),
             "spec": clean(store.spec),
+            "ai": clean(store.ai),
             "sources": [clean(s) for s in store.sources.values()],
             **{k: [m.model_dump() for m in v.values()]
                for k, v in (("fabs", store.fabs), ("kpis", store.kpis), ("boards", store.boards))},
@@ -362,7 +405,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
 
     class Import(BaseModel):
         doc: dict
-        parts: list[Literal["settings", "spec", "sources", "fabs", "kpis", "boards"]]
+        parts: list[Literal["settings", "spec", "ai", "sources", "fabs", "kpis", "boards"]]
 
     @app.post("/api/import", dependencies=[Depends(editor)])
     async def import_config(b: Import):
@@ -373,6 +416,13 @@ def create_app(data_dir: str | None = None) -> FastAPI:
             items.append(("settings", "main", KINDS["settings"].model_validate(b.doc["settings"])))
         for part in b.parts:
             if part == "settings":
+                continue
+            if part == "ai":
+                if "ai" in b.doc:
+                    m = AiSettings.model_validate(b.doc["ai"])
+                    if m.url == store.ai.url:
+                        m = m.model_copy(update={"secret": m.secret or store.ai.secret, "headers": m.headers or store.ai.headers})
+                    items.append(("ai", "main", m))
                 continue
             if part == "spec":
                 if "spec" in b.doc:
