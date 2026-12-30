@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ValidationError
 
-from . import ai, importers, seed, service
+from . import ai, connector, importers, seed, service
 from .models import KINDS, AiSettings, Source, SpecTable, Widget
 from .prom import Prom, PromError
 from .promql import TemplateError, render, seconds
@@ -339,6 +339,7 @@ def create_app(data_dir: str | None = None) -> FastAPI:
         rev = lambda k, i: {"rev": store.revs.get((k, i), 0)}
         return {
             "settings": store.settings.model_dump() | rev("settings", "main"),
+            "connectors": connector.available(),
             "spec": hide("spec", store.spec.model_dump()) | rev("spec", "main"),
             "ai": hide("ai", store.ai.model_dump()) | rev("ai", "main"),
             **{f"{kind}s": [hide(kind, m.model_dump()) | rev(kind, i) for i, m in coll.items()]

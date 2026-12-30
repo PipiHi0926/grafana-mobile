@@ -65,7 +65,7 @@ class Source(WithId):
     @field_validator("url")
     @classmethod
     def _url(cls, v: str) -> str:
-        if not re.match(r"^(https?|demo)://\S+$", v):
+        if not re.match(r"^(https?|demo|python)://\S+$", v):
             raise ValueError("Must start with http:// or https://")
         return v.rstrip("/")
 

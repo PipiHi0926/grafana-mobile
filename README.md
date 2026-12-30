@@ -47,6 +47,15 @@ FABLINE_ADMIN_PASSWORD=改成你的密碼 FABLINE_DEMO=1 python -m app     # htt
 4. **Spec limits**（選用）：從公司 API 或 Oracle 讀 USL/LSL/UCL/LCL。
 5. **KPI catalog**（選用）：顯示名稱、單位、分組、例外的查詢。可從 Excel 整批貼上。
 
+### 不能直連 Prometheus，只能用 Python 取資料
+
+1. 複製 `connectors/example.py` 成 `connectors/company.py`，把 `query` 和 `query_range` 兩個函式的內容換成公司現有的取資料寫法。
+2. 部署後，在 Data sources 選 **Python code** 和這個檔案，**Site** 填廠別（會傳進函式，一個檔案可以服務所有廠）。
+3. 按 Test connection。程式出錯時，錯誤訊息會直接顯示在畫面上。
+
+回傳格式和 Prometheus 相同即可：完整 JSON、其中的 `data`，或只有結果清單都接受。前提是取資料的程式要能執行任意 PromQL。
+檔案會進版控，密碼請從環境變數讀取。改動後要重新啟動網站。
+
 ### KPI 很多時，不要一個一個設
 
 一條樣板就能畫出全部 KPI：

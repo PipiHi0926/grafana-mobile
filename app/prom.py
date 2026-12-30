@@ -12,7 +12,7 @@ from collections import OrderedDict
 
 import httpx
 
-from . import demo
+from . import connector, demo
 from .models import Source
 
 MAX_CONCURRENT = 8
@@ -77,6 +77,15 @@ class Prom:
                 return await asyncio.to_thread(demo.handle, s.url[7:], path, params)
             except demo.DemoError as e:
                 raise PromError(str(e)) from None
+        if s.url.startswith("python://"):
+            async with self.sems.setdefault(s.id, asyncio.Semaphore(MAX_CONCURRENT)):
+                try:
+                    return await asyncio.wait_for(
+                        asyncio.to_thread(connector.handle, s.url, path, params), s.timeout_seconds)
+                except asyncio.TimeoutError:
+                    raise PromError(f"No answer within {s.timeout_seconds:g}s") from None
+                except connector.ConnectorError as e:
+                    raise PromError(str(e)) from None
         async with self.sems.setdefault(s.id, asyncio.Semaphore(MAX_CONCURRENT)):
             try:
                 c, url = self._client(s), s.url + path

@@ -64,7 +64,9 @@ function TrendFields({ t, onChange, fab, kpi, inherit }) {
 
 // ---- Data sources ----
 function SourceForm({ start, isNew, onClose }) {
+  const { config } = useStore();
   const [res, setRes] = useState(null);
+  const py = (u) => /^python:\/\/([^/]*)\/?(.*)$/.exec(u);
   const test = async (d) => {
     setRes({ busy: true });
     try { const r = await api('test-source', { method: 'POST', body: strip({ ...d, id: d.id || 'test' }) }); setRes({ ok: `Connected in ${r.ms} ms. ${r.firing} alerts firing.` }); }
@@ -74,10 +76,14 @@ function SourceForm({ start, isNew, onClose }) {
     valid=${(d) => (!d.id ? 'Give it a short id' : S.config.sources.some((s) => s.id === d.id) && isNew ? 'That id is taken' : '')}>${(d, patch) => html`
     ${isNew && html`<${Field} label="Id" hint="Short and permanent, e.g. prom-f12"><${Text} value=${d.id} onInput=${(id) => patch({ id })} /></${Field}>`}
     <${Field} label="Name"><${Text} value=${d.name} onInput=${(name) => patch({ name })} /></${Field}>
+    <div class="field"><span class="fl">Get data through</span><${Seg} label="Get data through" options=${[['url', 'Address'], ['py', 'Python code']]} value=${py(d.url) ? 'py' : 'url'}
+      onChange=${(v) => { setRes(null); patch({ url: v === 'py' ? `python://${config.connectors[0] || 'example'}/` : '', auth: 'none' }); }} /></div>
+    ${py(d.url) ? html`<${Field} label="File" hint="Files in the connectors folder on the server. Copy example.py to start your own."><${Select} value=${py(d.url)[1]} options=${config.connectors.map((c) => [c, `${c}.py`])} onChange=${(c) => patch({ url: `python://${c}/${py(d.url)[2]}` })} /></${Field}>
+      <${Field} label="Site" hint="Handed to your code as site, e.g. F12, so one file can serve every fab"><${Text} value=${py(d.url)[2]} onInput=${(v) => patch({ url: `python://${py(d.url)[1]}/${v.trim()}` })} /></${Field}>` : html`
     <${Field} label="URL" hint="Prometheus, Thanos, Mimir or VictoriaMetrics. A Grafana data source proxy also works: https://grafana/api/datasources/proxy/uid/<uid>"><${Text} value=${d.url} inputmode="url" placeholder="http://prometheus-f12:9090" onInput=${(url) => patch({ url })} /></${Field}>
     <div class="field"><span class="fl">Sign in with</span><${Seg} label="Authentication" options=${[['none', 'Nothing'], ['basic', 'Password'], ['bearer', 'Token']]} value=${d.auth} onChange=${(auth) => patch({ auth })} /></div>
     ${d.auth === 'basic' && html`<${Field} label="User"><${Text} value=${d.username} onInput=${(username) => patch({ username })} /></${Field}>`}
-    ${d.auth !== 'none' && html`<${Field} label=${d.auth === 'basic' ? 'Password' : 'Token'} hint="Or env:PROM_F12_TOKEN to read it from the server environment"><input type="password" autocomplete="new-password" value=${d.secret} onFocus=${(x) => x.target.select()} onInput=${(x) => patch({ secret: x.target.value })} /></${Field}>`}
+    ${d.auth !== 'none' && html`<${Field} label=${d.auth === 'basic' ? 'Password' : 'Token'} hint="Or env:PROM_F12_TOKEN to read it from the server environment"><input type="password" autocomplete="new-password" value=${d.secret} onFocus=${(x) => x.target.select()} onInput=${(x) => patch({ secret: x.target.value })} /></${Field}>`}`}
     <details><summary>More options</summary>
       <${Toggle} label="Check TLS certificate" value=${d.verify_tls} onChange=${(verify_tls) => patch({ verify_tls })} />
       <${Field} label="Scrape interval, seconds" hint="Charts never ask for a finer step than this"><input type="number" min="1" value=${d.scrape_seconds} onInput=${(x) => patch({ scrape_seconds: +x.target.value || 30 })} /></${Field}>

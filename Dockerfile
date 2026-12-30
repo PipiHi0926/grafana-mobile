@@ -8,6 +8,7 @@ COPY requirements*.txt ./
 # Remove the second file if Oracle is not read directly
 RUN pip install --no-cache-dir -r requirements.txt -r requirements-oracle.txt
 COPY app ./app
+COPY connectors ./connectors
 RUN useradd -u 10001 fabline && mkdir /data && chown fabline /data
 USER fabline
 ENV FABLINE_DATA=/data PYTHONUNBUFFERED=1

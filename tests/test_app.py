@@ -369,3 +369,37 @@ def test_ai_token_is_protected(editor, client):
     client.post("/api/logout")
     for p in ("/api/test-ai", "/api/ai-models"):
         assert client.post(p, json={}).status_code == 403
+
+
+# ---- company Python code as data source --------------------------------------------------------
+
+def test_python_connector(editor, monkeypatch):
+    import sys
+    import types
+
+    from app import connector
+    mod = types.ModuleType("connectors.fake")
+    alert = {"__name__": "ALERTS", "alertstate": "firing", "FAB": "R1", "KPI": "x", "TOOL": "T1", "alerttype": "OOS"}
+    seen = []
+
+    def query(site, expr):
+        seen.append((site, expr))
+        if "boom" in expr:
+            raise RuntimeError("no permission")
+        return [{"metric": alert, "value": [time.time(), "1"]}] if expr.startswith("ALERTS{") else []
+
+    mod.query = query
+    mod.query_range = lambda site, expr, start, end, step: {
+        "status": "success", "data": {"resultType": "matrix", "result": [{"metric": {"TOOL": "T1"}, "values": [[end, "5"]]}]}}
+    monkeypatch.setitem(sys.modules, "connectors.fake", mod)
+    monkeypatch.setattr(connector, "available", lambda: ["fake"])
+    r = editor.put("/api/config/source/real", json={"id": "real", "url": "python://fake/SITE-1"})
+    assert r.status_code == 200, r.text
+    editor.put("/api/config/fab/R1", json={"id": "R1", "source": "real"})
+    a = editor.get("/api/fabs/R1/alarms").json()["alarms"]
+    assert [(x["kpi"], x["type"]) for x in a] == [("x", "OOS")] and seen[0][0] == "SITE-1"
+    assert editor.get("/api/fabs/R1/kpi", params={"key": "x"}).json()["series"][0]["points"][0][1] == 5
+    bad = editor.post("/api/try", json={"expr": "boom", "fab": "R1"})
+    assert bad.status_code == 502 and "fake.py: RuntimeError: no permission" in bad.json()["detail"]
+    missing = editor.post("/api/test-source", json={"id": "z", "url": "python://os/x"})
+    assert missing.status_code == 502 and "no file" in missing.json()["detail"]
