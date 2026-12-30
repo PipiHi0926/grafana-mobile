@@ -1,0 +1,2 @@
+- `preact-htm.js`: htm 3.1.1 standalone build with Preact (htm: Apache-2.0, Preact: MIT)
+- `../js/icons.js`: a subset of Lucide 1.97.0 (ISC)

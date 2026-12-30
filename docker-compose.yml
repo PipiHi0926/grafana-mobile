@@ -1,0 +1,9 @@
+services:
+  fabline:
+    build: .
+    ports: ["8080:8080"]
+    env_file: .env
+    volumes: ["fabline-data:/data"]
+    restart: unless-stopped
+volumes:
+  fabline-data:

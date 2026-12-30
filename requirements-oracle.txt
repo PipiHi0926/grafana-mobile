@@ -1,0 +1,2 @@
+# Only when Spec limits are read directly from Oracle (not needed for a web API)
+oracledb>=2.5
